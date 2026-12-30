@@ -195,6 +195,8 @@ export async function ingerirEspelhos(acervo: Acervo, opts: OpcoesIngestao = {})
         const dados = JSON.parse(await baixar(url)) as Record<string, any>[];
         const agora = new Date().toISOString();
         const docs = dados.map((e) => mapearEspelho(e, agora)).filter((d): d is Documento => d !== null);
+        // arquivo sem nenhum acórdão aproveitável (formato mudou?) não fica marcado como importado
+        if (dados.length && !docs.length) throw new Error(`${dados.length} registros, nenhum reconhecido (o formato mudou?)`);
         acervo.salvar(docs);
         acervo.registrarIngestao(FONTE_ESPELHOS, chave, docs.length);
         total += docs.length;

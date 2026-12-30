@@ -1057,7 +1057,7 @@ export function criarServidor(acervo: Acervo, opts: OpcoesServidor = {}): McpSer
       const lista =
         questoes?.length
           ? questoes
-          : identificadas?.questoes ?? [{ questao: "Questões não decompostas: pesquisa feita sobre a narrativa inteira", termos_jurisprudencia: narrativa.slice(0, 500), termos_legislacao: narrativa.slice(0, 500) }];
+          : identificadas?.questoes.slice(0, 8) ?? [{ questao: "Questões não decompostas: pesquisa feita sobre a narrativa inteira", termos_jurisprudencia: narrativa.slice(0, 500), termos_legislacao: narrativa.slice(0, 500) }];
       const alvo = tribunais?.length ? tribunais : identificadas?.tribunais_sugeridos;
 
       const todasFontes: RelatorioFonte[] = [];

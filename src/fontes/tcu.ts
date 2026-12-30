@@ -61,7 +61,8 @@ export const fonteTcu: FonteAoVivo = {
   async pesquisar(f, ctx) {
     const filtros: string[] = [];
     if (f.data_inicio || f.data_fim) {
-      const ini = Number((f.data_inicio ?? "1990").slice(0, 4)), fim = Number((f.data_fim ?? "2100").slice(0, 4));
+      // sem uma das pontas, vale o ano corrente (fim) ou 1990 (início), não 2100
+      const ini = Number((f.data_inicio ?? "1990").slice(0, 4)), fim = Number((f.data_fim ?? String(new Date().getFullYear())).slice(0, 4));
       if (fim - ini < 15) filtros.push(`ANOACORDAO:(${Array.from({ length: fim - ini + 1 }, (_, i) => ini + i).join(" OR ")})`);
     }
     const consultar = async (base: string, quantidade: number, comFiltro: boolean) => {

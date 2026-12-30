@@ -109,21 +109,27 @@ export class LocalEmbedder implements Embedder {
   }
 
   /** Libera o modelo da memória; a próxima consulta o carrega de novo. */
-  async descarregar(): Promise<void> {
-    const carregado = this.carregando;
-    if (!carregado) return;
-    await this.fila; // espera a inferência em curso
-    if (this.carregando !== carregado) return;
-    let sessao: Sessao;
-    try {
-      sessao = (await carregado).sessao;
-    } catch {
-      return; // a falha de carga é permanente e fica guardada (ex.: Mac Intel)
-    }
-    this.carregando = null;
-    await sessao.release().catch(() => {});
-    // depois de sair desta função, nada mais segura o tokenizador (vocabulário de ~170 MB)
-    setTimeout(coletarLixo, 100).unref?.();
+  /**
+   * Libera o modelo da memória; a próxima consulta o carrega de novo. Passa pela mesma fila das
+   * inferências, então nunca libera a sessão no meio de uma (nem uma inferência pega a sessão liberada).
+   */
+  descarregar(): Promise<void> {
+    const tarefa = this.fila.then(async () => {
+      const carregado = this.carregando;
+      if (!carregado) return;
+      let sessao: Sessao;
+      try {
+        sessao = (await carregado).sessao;
+      } catch {
+        return; // a falha de carga é permanente e fica guardada (ex.: Mac Intel)
+      }
+      if (this.carregando !== carregado) return;
+      this.carregando = null;
+      await sessao.release().catch(() => {});
+    });
+    this.fila = tarefa.catch(() => {});
+    // depois de sair da fila, nada mais segura o tokenizador (vocabulário de ~170 MB)
+    return tarefa.then(() => void setTimeout(coletarLixo, 100).unref?.());
   }
 
   private async executar(textos: string[]): Promise<Float32Array[]> {

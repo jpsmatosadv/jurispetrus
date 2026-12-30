@@ -22,6 +22,7 @@ export type MotivoDivergencia =
   | "data_um_dia_de_diferenca"
   | "data_diferente"
   | "data_ausente_na_fonte"
+  | "data_invalida"
   | "julgado_de_outra_especie"
   | "existe_nos_dois_tribunais";
 
@@ -74,10 +75,14 @@ function mesmoMinistro(a: string | null | undefined, b: string | null | undefine
 /** Data informada pelo usuário em formatos comuns → ISO. */
 export function dataInformada(s: string | undefined): string | null {
   if (!s) return null;
-  const m = s.match(/(\d{4})-(\d{2})-(\d{2})/) ?? null;
-  if (m) return m[0];
+  const m = s.match(/(\d{4})-(\d{2})-(\d{2})/);
   const b = s.match(/(\d{1,2})[./](\d{1,2})[./](\d{4})/);
-  return b ? `${b[3]}-${b[2].padStart(2, "0")}-${b[1].padStart(2, "0")}` : null;
+  const iso = m ? m[0] : b ? `${b[3]}-${b[2].padStart(2, "0")}-${b[1].padStart(2, "0")}` : null;
+  if (!iso) return null;
+  // datas impossíveis (31/02, mês 13, dia e mês trocados) não são conferidas
+  const [a, mes, dia] = iso.split("-").map(Number);
+  const d = new Date(Date.UTC(a, mes - 1, dia));
+  return d.getUTCFullYear() === a && d.getUTCMonth() === mes - 1 && d.getUTCDate() === dia ? iso : null;
 }
 
 const dias = (a: string, b: string) => Math.round((Date.parse(a) - Date.parse(b)) / 86_400_000);
@@ -138,6 +143,12 @@ function conferir(c: ProcessoCitado, p: ProcessoLocalizado, j: JulgadoLocalizado
     }
   }
   const d = dataInformada(data);
+  if (data && !d) {
+    out.push({
+      campo: "data", motivo: "data_invalida", explicavel: true, informado: data, encontrado: j?.data_julgamento ?? null,
+      explicacao: "A data informada não existe ou não foi entendida (use dd/mm/aaaa); por isso não foi conferida.",
+    });
+  }
   if (d && j) {
     const jul = j.data_julgamento;
     if (jul && jul === d) {

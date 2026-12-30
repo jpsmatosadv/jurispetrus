@@ -24,8 +24,9 @@ export async function descobrirCaminhoCamara(n: NormaCatalogo, fetchImpl: typeof
   if (!r.ok) throw new Error(`Busca da Câmara respondeu HTTP ${r.status}`);
   const html = await lerTexto(r);
   const links = [...html.matchAll(/https:\/\/www2\.camara\.leg\.br\/legin\/fed\/([^"']+?)-norma-(p[le])\.html/g)];
-  const certo = links.find((l) => l[1].includes(`-${n.numero}-`) && l[1].includes(String(n.ano))) ?? links[0];
-  if (!certo) throw new Error(`Norma ${n.nome} não encontrada na busca da Câmara`);
+  // nunca adotar outra norma da lista de resultados: o texto seria gravado sob a sigla pedida
+  const certo = links.find((l) => l[1].includes(`-${n.numero}-`) && l[1].includes(String(n.ano)));
+  if (!certo) throw new Error(`Norma ${n.nome} não encontrada na busca da Câmara (${links.length} resultado(s), nenhum com número e ano conferindo)`);
   return `${certo[1]}-normaatualizada-${certo[2]}`;
 }
 

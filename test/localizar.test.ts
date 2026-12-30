@@ -36,7 +36,7 @@ const API_STF = {
 };
 const stfFalso = (async (url: string) => {
   if (url.includes("jurisprudencia.stf.jus.br/api")) return Response.json(API_STF);
-  if (url.includes("listarProcessos")) return new Response(url.includes("numeroProcesso=5022") ? DETALHE_STF : "<html></html>");
+  if (url.includes("listarProcessos")) return new Response(url.includes("numeroProcesso=5022") ? DETALHE_STF : '<select class="campo-texto processo-classe" id="Siglas"></select>');
   if (url.includes("abaDecisoes")) return new Response(DECISOES_STF);
   if (url.includes("abaAndamentos")) return new Response(ANDAMENTOS_STF);
   if (url.includes("abaInformacoes")) return new Response("Assunto: DIREITO | Controle Data de Protocolo: 05/09/2013 Origem: DF Número de Origem: 5022");
@@ -60,6 +60,15 @@ test("STF: julgados separados por espécie, sessão virtual e data explicável",
 
   const nada = await localizarJulgado(null, "ADI 99999", { fetchImpl: stfFalso });
   assert.equal(nada.status, "NAO_ENCONTRADO");
+});
+
+test("STF: 403 do firewall ou página sem o formulário é recusa (INDISPONIVEL)", async () => {
+  const f5 = (async () => new Response("The requested URL was rejected", { status: 403 })) as unknown as typeof fetch;
+  const r = await localizarJulgado(null, "ADI 5.022", { fetchImpl: f5 });
+  assert.equal(r.status, "INDISPONIVEL");
+  assert.equal(r.fontes_consultadas[0].status, "acesso_recusado");
+  const estranha = (async () => new Response("<html><title>Manutenção</title></html>")) as unknown as typeof fetch;
+  assert.equal((await localizarJulgado(null, "ADI 99999", { fetchImpl: estranha })).status, "INDISPONIVEL");
 });
 
 test("STF: fonte fora do ar é INDISPONIVEL, nunca NAO_ENCONTRADO", async () => {

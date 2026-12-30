@@ -148,8 +148,22 @@ export function interpretarCitacaoLegal(texto: string): CitacaoLegal | null {
     antes,
     depois,
   ];
-  const porNumero = normaPorNumero(texto);
-  if (porNumero) return porNumero.apelidos.length ? { norma: porNumero.sigla, artigo } : { norma: porNumero.sigla, artigo, avulsa: porNumero };
+  // A norma é a que acompanha o artigo: o trecho logo depois dele, até outra referência ("c/c", "e art.",
+  // ";"). Ex.: em "art. 5º, X, da Constituição, c/c Lei 9.099/95", o art. 5º é da Constituição, não da LJE.
+  const proximo = depois.split(/\bc\/c\b|\bcombinado com\b|;|\be\s+(?:o\s+)?art|\bart(?:igo)?s?\.?\s*\d/i)[0];
+  const comNumero = (trecho: string) => {
+    const n = normaPorNumero(trecho);
+    return n && (n.apelidos.length ? { norma: n.sigla, artigo } : { norma: n.sigla, artigo, avulsa: n });
+  };
+  const noTrecho = comNumero(proximo);
+  if (noTrecho) return noTrecho;
+  for (const c of [...[...proximo.matchAll(/\b(?:d[oa]s?|na|no|da lei)\s+([A-ZÀ-Úa-zà-ú0-9./ ]{2,60})/g)].map((m) => m[1]), proximo]) {
+    const n = resolverNorma(c.replace(/[,;()]/g, " ").trim()) ?? resolverPorSigla(c);
+    if (n) return { norma: n.sigla, artigo };
+  }
+  // norma antes do artigo ("CDC, art. 14") ou em outra parte do texto
+  const noResto = comNumero(antes) ?? comNumero(texto);
+  if (noResto) return noResto;
   for (const c of candidatos) {
     const n = resolverNorma(c.replace(/[,;()]/g, " ").trim()) ?? resolverPorSigla(c);
     if (n) return { norma: n.sigla, artigo };

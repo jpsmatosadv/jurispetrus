@@ -26,7 +26,9 @@ export function lerTabelaRg(html: string, agora = new Date().toISOString()): Doc
       const t = limparHtml(celulas[i]);
       return t && t !== "-" ? corrigirMojibake(t) : null;
     };
-    const numero = String(Number(txt(0)));
+    const bruto = txt(0);
+    if (!bruto) continue; // célula vazia viraria "Tema 0"
+    const numero = String(Number(bruto));
     if (numero === "NaN") continue;
     const [, linkTema] = celulas.join(" ").match(/href="(https:\/\/portal\.stf\.jus\.br\/jurisprudenciaRepercussao\/detalharProcesso\.asp\?numeroTema=\d+)"/) ?? [];
     const haRepercussao = txt(9);

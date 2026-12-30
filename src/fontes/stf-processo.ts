@@ -6,6 +6,7 @@
  *    monocrática publicada, com incidente (AgR, ED, MC, Ref...), datas, relator, redator e ementa.
  */
 import { buscarComRetentativa, dataIso, lerTexto, limparHtml } from "./tipos.js";
+import { AcessoRecusado } from "./stj-processo.js";
 import {
   especiePorIncidentes,
   type Especie,
@@ -27,6 +28,8 @@ interface Opcoes {
 
 async function html(url: string, o: Opcoes): Promise<string> {
   const r = await buscarComRetentativa(url, { fetchImpl: o.fetchImpl, signal: o.signal, tentativas: 2, headers: { Referer: `${PORTAL}/` } });
+  // o firewall do STF (F5) recusa com 403 "The requested URL was rejected": recusa, não inexistência
+  if ([401, 403, 429].includes(r.status)) throw new AcessoRecusado(r.status, `HTTP ${r.status}`, false, "STF");
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return lerTexto(r);
 }
@@ -93,7 +96,12 @@ export async function consultarProcessoStf(classe: string, numero: string, o: Op
   };
   const detalhe = await html(url, o);
   const incidente = detalhe.match(/id="incidente"\s+value="(\d+)"/)?.[1];
-  if (!incidente) return base;
+  if (!incidente) {
+    // "não encontrado" só quando veio a página normal do portal (com o formulário de pesquisa) sem
+    // processo; outra página (bloqueio, manutenção, layout novo) não prova que o processo não existe
+    if (/id="Siglas"|pesquisa-processo-classe/.test(detalhe)) return base;
+    throw new AcessoRecusado(200, "o portal devolveu uma página sem os dados do processo", false, "STF");
+  }
 
   const dados = [...detalhe.matchAll(/processo-dados[^>]*>([\s\S]*?)<\/div>/g)].map((m) => texto(m[1]));
   const campo = (rotulo: RegExp) => dados.find((d) => rotulo.test(d))?.replace(rotulo, "").trim() || null;

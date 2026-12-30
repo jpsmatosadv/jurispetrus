@@ -29,8 +29,9 @@ export class AcessoRecusado extends Error {
     detalhe = `HTTP ${status}`,
     /** A fonte deixou de aceitar acesso automatizado (não adianta tentar de novo em minutos). */
     readonly duradouro = false,
+    tribunal: "STF" | "STJ" = "STJ",
   ) {
-    super(`o portal do STJ recusou o acesso (${detalhe})`);
+    super(`o portal do ${tribunal} recusou o acesso (${detalhe})`);
   }
 }
 
@@ -91,7 +92,7 @@ async function textoDoAcordao(url: string, o: Opcoes): Promise<string> {
   if ([401, 403, 429, 503].includes(r.status)) throw new AcessoRecusado(r.status);
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   const pagina = await lerTexto(r);
-  const src = pagina.match(/<iframe[^>]+src='([^']+)'/)?.[1] ?? pagina.match(/href="([^"]+)"[^>]*>Clique aqui para fazer o/)?.[1];
+  const src = pagina.match(/<iframe[^>]+src\s*=\s*["']([^"']+)["']/)?.[1] ?? pagina.match(/href="([^"]+)"[^>]*>Clique aqui para fazer o/)?.[1];
   if (!src) return texto(pagina);
   // o documento só é servido a partir da página que o contém (Referer), como no navegador
   await noRitmo();

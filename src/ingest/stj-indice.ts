@@ -45,6 +45,7 @@ export async function ingerirIndiceTurmasStj(
             ementa: d.ementa ? d.ementa.replace(/\s+/g, " ").slice(0, 700) : null,
             fonte_url: d.fonte_url,
           }));
+        if (dados.length && !linhas.length) throw new Error(`${dados.length} registros, nenhum reconhecido (o formato mudou?)`);
         acervo.salvarIndiceStj(linhas);
         acervo.registrarIngestao(FONTE, chave, linhas.length);
         total += linhas.length;

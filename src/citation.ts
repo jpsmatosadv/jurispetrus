@@ -38,7 +38,8 @@ export function interpretarCitacao(original: string): CitacaoInterpretada | null
   m = texto.match(TEMA);
   if (m) {
     // "Tema repetitivo" sem tribunal: só o STJ julga recursos repetitivos com essa designação
-    const tribunal = m[2] ? "STF" : (sigla(m[3]) ?? (/repetitivo/i.test(m[0]) ? "STJ" : undefined));
+    // tribunal explícito ganha de "da repercussão geral" (que, sem tribunal, indica o STF)
+    const tribunal = sigla(m[3]) ?? (m[2] ? "STF" : /repetitivo/i.test(m[0]) ? "STJ" : undefined);
     const classe = /tema\s*IRR/i.test(m[0]) ? "IRR" : "Tema";
     return { tipo: "precedente", classe, numero: digitos(m[1]), tribunal: classe === "IRR" ? "TST" : tribunal };
   }

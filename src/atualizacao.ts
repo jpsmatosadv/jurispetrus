@@ -73,6 +73,7 @@ export function iniciarAtualizacao(
 }
 
 const SEMANA_MS = 7 * 86_400_000;
+const DIA_MS = 86_400_000;
 
 /**
  * Atualização automática semanal (pacote do Mac): se a última passou de 7 dias, atualiza em
@@ -90,11 +91,17 @@ export function agendarAtualizacaoAutomatica(
   // consulta processual passou a exigir CAPTCHA) é baixado já na primeira execução
   const semIndiceStj = !(acervo.db.prepare("SELECT 1 FROM processos_stj LIMIT 1").get());
   if (!semanaVencida && !semIndiceStj) return false;
+  // depois de uma tentativa com falha, espera um dia (e não uma semana, nem a cada abertura)
+  const tentativa = acervo.lerMeta("atualizacao_automatica_tentativa_em");
+  if (tentativa && Date.now() - Date.parse(tentativa) < DIA_MS) return false;
   const liberar = opts.trava("atualizando");
   if (!liberar) return false;
   const etapas: Etapa[] = semanaVencida ? ["legislacao", "stf", "stj", "tst", "bnp", "stj_turmas_historico"] : ["stj_turmas_historico"];
-  if (semanaVencida) acervo.gravarMeta("atualizacao_automatica_em", new Date().toISOString());
+  acervo.gravarMeta("atualizacao_automatica_tentativa_em", new Date().toISOString());
   iniciarAtualizacao(acervo, etapas, null, () => {
+    // a semana só fica em dia se todas as etapas deram certo
+    if (semanaVencida && !estado.erros.length) acervo.gravarMeta("atualizacao_automatica_em", new Date().toISOString());
+    if (!estado.erros.length) acervo.gravarMeta("atualizacao_automatica_tentativa_em", "1970-01-01T00:00:00.000Z");
     liberar();
     opts.aoTerminar?.();
   });

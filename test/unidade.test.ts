@@ -178,3 +178,16 @@ test("Cota bloqueia após o limite mensal", () => {
   assert.doesNotThrow(() => c.consumir("k", new Date("2026-11-01")));
   assert.doesNotThrow(() => new Cota(0).consumir("k"));
 });
+
+test("revisão: norma que acompanha o artigo, data inválida e tribunal explícito no Tema", async () => {
+  const { interpretarCitacaoLegal } = await import("../src/legislacao/indice.js");
+  assert.equal(interpretarCitacaoLegal("art. 5º, X, da Constituição, c/c Lei 9.099/95")?.norma, "CF");
+  assert.equal(interpretarCitacaoLegal("art. 3º da Lei 9.099/95 c/c art. 14 do CDC")?.norma, "LJE");
+  assert.equal(interpretarCitacaoLegal("CDC, art. 14")?.norma, "CDC");
+  assert.equal(interpretarCitacaoLegal("art. 2º da Lei 15.040/2024")?.norma, "LEI-15040-2024");
+  const { dataInformada } = await import("../src/localizar.js");
+  assert.equal(dataInformada("31/02/2024"), null);
+  assert.equal(dataInformada("12/31/2024"), null);
+  assert.equal(dataInformada("29/02/2024"), "2024-02-29");
+  assert.equal(interpretarCitacao("Tema 123 do STJ da repercussão geral")?.tribunal, "STJ");
+});
