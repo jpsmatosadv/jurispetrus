@@ -191,3 +191,9 @@ test("revisão: norma que acompanha o artigo, data inválida e tribunal explíci
   assert.equal(dataInformada("29/02/2024"), "2024-02-29");
   assert.equal(interpretarCitacao("Tema 123 do STJ da repercussão geral")?.tribunal, "STJ");
 });
+
+test("íntegra do STJ: quebras em HTML viram linhas e texto puro fica intacto", async () => {
+  const { textoSemMarcacao } = await import("../src/ingest/stj-integras.js");
+  assert.equal(textoSemMarcacao("EMENTA<br>HABEAS CORPUS.<br/>CITAÇÃO &quot;POR WHATSAPP&quot;"), 'EMENTA\nHABEAS CORPUS.\nCITAÇÃO "POR WHATSAPP"');
+  assert.equal(textoSemMarcacao("valor < 10 e > 5\r\nfim"), "valor < 10 e > 5\nfim");
+});

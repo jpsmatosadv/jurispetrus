@@ -8,7 +8,7 @@
  */
 import type { Acervo } from "../db.js";
 import { extrairDoZip } from "../legislacao/docx.js";
-import { buscarComRetentativa } from "../fontes/tipos.js";
+import { buscarComRetentativa, limparHtml } from "../fontes/tipos.js";
 import { interpretarProcesso } from "../classes.js";
 
 const CKAN = "https://dadosabertos.web.stj.jus.br/api/3/action";
@@ -123,9 +123,15 @@ export async function textoIntegraStj(seq: number, lote: string, fetchImpl?: typ
     const bytes = Buffer.from(await r.arrayBuffer());
     if (bytes.length > 200_000_000) continue;
     const arquivo = extrairDoZip(bytes, `${seq}.txt`);
-    if (arquivo) return { texto: arquivo.toString("utf8").replace(/\r\n/g, "\n"), fonte_url: z.url };
+    if (arquivo) return { texto: textoSemMarcacao(arquivo.toString("utf8")), fonte_url: z.url };
   }
   throw new Error("texto não localizado nos arquivos diários do STJ");
+}
+
+/** Os arquivos do STJ trazem quebras em HTML (<br>, <p>); o texto devolvido é limpo. */
+export function textoSemMarcacao(bruto: string): string {
+  const t = bruto.replace(/\r\n/g, "\n");
+  return /<\/?(br|p|div|span|b|i|u|strong|em)\b[^>]*>/i.test(t) ? (limparHtml(t) ?? "") : t;
 }
 
 /** Linhas do índice para um processo (classe e número) já interpretado. */
