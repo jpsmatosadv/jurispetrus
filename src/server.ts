@@ -1193,6 +1193,12 @@ export function criarServidor(acervo: Acervo, opts: OpcoesServidor = {}): McpSer
           "TJRS — numeração anterior ao CNJ": "a conversão para o número CNJ depende da consulta do próprio TJRS",
         },
         cobertura_acervo: acervo.coberturaAcervo(["STF", "STJ"]),
+        indice_stf: (() => {
+          const r = acervo.db.prepare("SELECT COUNT(*) n, MIN(data_julgamento) de, MAX(data_julgamento) ate FROM processos_stf").get() as { n: number; de: string | null; ate: string | null };
+          return r.n
+            ? { acordaos: r.n, julgados_de: r.de, julgados_ate: r.ate }
+            : "não montado (etapa stf_indice; depende de a API do STF aceitar o acesso)";
+        })(),
         integras_stj: (() => {
           const r = acervo.db.prepare("SELECT COUNT(*) n, MIN(data_publicacao) de, MAX(data_publicacao) ate FROM decisoes_stj").get() as { n: number; de: number | null; ate: number | null };
           const f = (x: number | null) => (x ? String(x).replace(/(\d{4})(\d{2})(\d{2})/, "$1-$2-$3") : null);
@@ -1223,7 +1229,8 @@ export function criarServidor(acervo: Acervo, opts: OpcoesServidor = {}): McpSer
           "dos Dados Abertos do STJ o índice dos acórdãos das Turmas desde 2022, para conferir citações de REsp, AREsp, HC etc. " +
           "A etapa 'stj_integras' baixa o índice das íntegras do STJ (decisões monocráticas terminativas e acórdãos publicados " +
           "no DJe desde 2008, cerca de 7 milhões; ~3,4 GB de download, ~400 MB em disco), que permite conferir pelo número " +
-          "julgados antigos e monocráticos e ler o inteiro teor. " +
+          "julgados antigos e monocráticos e ler o inteiro teor. A etapa 'stf_indice' monta, mês a mês, o índice dos acórdãos " +
+          "do STF pela API da pesquisa de jurisprudência (para quando o portal recusar o acesso). " +
           "pelo número quando o portal do STJ recusa o acesso; leva algumas horas e ocupa algumas centenas de MB. " +
           "A resposta volta na hora; o andamento aparece em listar_fontes.",
         inputSchema: {

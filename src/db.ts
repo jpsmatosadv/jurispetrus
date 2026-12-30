@@ -130,6 +130,22 @@ CREATE TABLE IF NOT EXISTS decisoes_stj (
   lote TEXT NOT NULL
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS decisoes_stj_numero ON decisoes_stj(numero);
+-- Índice dos acórdãos do STF (pesquisa de jurisprudência), montado mês a mês quando a API responde:
+-- conferência pelo número quando o portal do STF recusa o acesso.
+CREATE TABLE IF NOT EXISTS processos_stf (
+  id TEXT PRIMARY KEY,
+  classe TEXT NOT NULL,
+  numero TEXT NOT NULL,
+  incidente TEXT,
+  orgao TEXT,
+  relator TEXT,
+  redator TEXT,
+  data_julgamento TEXT,
+  data_publicacao TEXT,
+  ementa TEXT,
+  fonte_url TEXT
+);
+CREATE INDEX IF NOT EXISTS processos_stf_numero ON processos_stf(numero);
 CREATE TABLE IF NOT EXISTS ingestoes (
   fonte TEXT NOT NULL,
   recurso TEXT NOT NULL,

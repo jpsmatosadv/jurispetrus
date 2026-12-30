@@ -102,6 +102,11 @@ export function numerosProximos(acervo: Acervo, tribunal: "STF" | "STJ", c: Proc
   for (const d of acervo.db.prepare(`SELECT id, classe, numero, relator, orgao, data_julgamento FROM documentos WHERE tribunal = ? AND numero IN (${marcas})`).all(tribunal, ...nums) as any[]) {
     incluir(d.classe, d.numero, { relator: d.relator, orgao: d.orgao, data: d.data_julgamento, id: d.id });
   }
+  if (tribunal === "STF") {
+    for (const d of acervo.db.prepare(`SELECT id, classe, numero, relator, orgao, data_julgamento FROM processos_stf WHERE numero IN (${marcas})`).all(...nums) as any[]) {
+      incluir(d.classe, d.numero, { relator: d.relator, orgao: d.orgao, data: d.data_julgamento, id: `STF-JURIS-${d.id}` });
+    }
+  }
   if (tribunal === "STJ") {
     for (const d of acervo.db.prepare(`SELECT id, classe, numero, relator, orgao, data_julgamento FROM processos_stj WHERE numero IN (${marcas})`).all(...nums) as any[]) {
       incluir(d.classe, d.numero, { relator: d.relator, orgao: d.orgao, data: d.data_julgamento, id: d.id });
@@ -297,7 +302,13 @@ export function processoNoAcervo(acervo: Acervo, tribunal: "STF" | "STJ", c: Pro
     return p && classeNoTribunal(p.classe, tribunal) === classe && p.numero === c.numero;
   });
   const integras = tribunal === "STJ" ? decisoesDoProcesso(acervo, classe, c.numero) : [];
-  if (!docs.length && !integras.length) return null;
+  // índice local dos acórdãos do STF (montado pela API quando ela responde)
+  const idsDocs = new Set(docs.map((d) => d.id));
+  const doIndiceStf =
+    tribunal === "STF"
+      ? (acervo.db.prepare("SELECT * FROM processos_stf WHERE numero = ? AND classe = ?").all(c.numero, classe) as any[]).filter((r) => !idsDocs.has(`STF-JURIS-${r.id}`))
+      : [];
+  if (!docs.length && !integras.length && !doIndiceStf.length) return null;
   const julgados: JulgadoLocalizado[] = docs.map((d) => {
     const forma = `${d.classe} ${d.numero}`.replace(/\s+/g, " ");
     const recursos = interpretarProcesso(forma)?.recursos ?? [];
@@ -318,6 +329,25 @@ export function processoNoAcervo(acervo: Acervo, tribunal: "STF" | "STJ", c: Pro
       fonte: tribunal === "STJ" ? "acervo local — espelhos de acórdãos do STJ (Dados Abertos)" : "acervo local — acórdãos do STF",
     };
   });
+  for (const r of doIndiceStf) {
+    const incidentes = String(r.incidente ?? "").split("-").filter(Boolean);
+    julgados.push({
+      forma: `${r.classe} ${r.numero}${r.incidente ? ` ${r.incidente}` : ""}`,
+      id: `STF-JURIS-${r.id}`,
+      tipo: "acordao",
+      especie: especiePorIncidentes(incidentes),
+      orgao: r.orgao,
+      relator: r.relator,
+      redator_acordao: r.redator && r.redator !== r.relator ? r.redator : null,
+      data_julgamento: r.data_julgamento,
+      sessao_virtual: null,
+      data_publicacao: r.data_publicacao,
+      ementa: r.ementa,
+      resumo: null,
+      inteiro_teor_url: r.fonte_url,
+      fonte: "acervo local — índice dos acórdãos do STF (pesquisa de jurisprudência)",
+    });
+  }
   // Íntegras do STJ (DJe desde 2008): acrescentam as monocráticas e os julgados que não estão nos espelhos;
   // quando o acórdão já está no espelho (mesma forma e mesma publicação), só ligam o inteiro teor a ele.
   for (const r of integras) {

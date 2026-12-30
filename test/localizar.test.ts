@@ -197,6 +197,7 @@ test("atualização automática: baixa o índice das Turmas do STJ se ainda não
   agendarAtualizacaoAutomatica(a, { trava });
   assert.equal(pedidos, 2, "sem as íntegras do STJ: ainda quer atualizar");
   a.salvarDecisoesStj([{ seq: 1, classe: "REsp", numero: 1, recurso: null, acordao: true, ministro: null, data_publicacao: null, registro: null, lote: "A20200101" }]);
+  a.db.prepare("INSERT INTO processos_stf (id, classe, numero) VALUES ('x', 'ADI', '1')").run();
   pedidos = 1;
   assert.equal(pedidos, 1, "com índice e semana em dia: nada a fazer");
 });
@@ -233,4 +234,30 @@ test("íntegras do STJ: monocrática e acórdão antigos conferidos pelo número
   assert.equal(r.julgado_citado?.data_publicacao, "2019-08-20");
   const merito = await localizarJulgado(a, "REsp 1.709.960", { fetchImpl: recusa });
   assert.equal(merito.julgado_citado?.tipo, "acordao", "sem recurso, prefere o acórdão");
+});
+
+test("índice do STF: importa mês a mês, para na recusa e confere com o portal fora", async () => {
+  const { Acervo } = await import("../src/db.js");
+  const { ingerirIndiceStf, meses } = await import("../src/ingest/stf-indice.js");
+  assert.deepEqual(meses(2025, new Date("2026-02-10T00:00:00Z")).slice(0, 4), ["2026-02", "2026-01", "2025-12", "2025-11"]);
+  const a = new Acervo(":memory:");
+  let chamadas = 0;
+  const api = (async (_url: string, init?: RequestInit) => {
+    chamadas++;
+    const corpo = JSON.parse(String(init?.body));
+    if (chamadas > 3) return new Response("rejected", { status: 403 });
+    const mes = corpo.query.bool.filter[1].range.julgamento_data.gte.slice(0, 7);
+    const hits = mes === meses(2000)[0]
+      ? [{ _source: { id: "sjur1", titulo: "ADI 5835", processo_numero: 5835, processo_classe_processual_unificada_classe_sigla: "ADI", orgao_julgador: "Tribunal Pleno", relator_processo_nome: "DIAS TOFFOLI", relator_acordao_nome: "GILMAR MENDES", julgamento_data: `${mes}-05`, publicacao_data: `${mes}-20`, ementa_texto: "Ementa: CONTROLE CONCENTRADO." } }]
+      : [];
+    return Response.json({ result: { hits: { hits } } });
+  }) as typeof fetch;
+  await assert.rejects(ingerirIndiceStf(a, { fetchImpl: api, pausaMs: 0 }), /recusou o acesso/);
+  assert.equal((a.db.prepare("SELECT COUNT(*) n FROM processos_stf").get() as { n: number }).n, 1);
+  const recusa = (async () => new Response("The requested URL was rejected", { status: 403 })) as unknown as typeof fetch;
+  const r = await localizarJulgado(a, "ADI 5.835", { relator: "Gilmar Mendes", fetchImpl: recusa });
+  assert.equal(r.status, "CONFIRMADO");
+  assert.equal(r.conferido_em, "acervo_local");
+  assert.equal(r.julgado_citado?.redator_acordao, "GILMAR MENDES");
+  assert.equal(r.divergencias[0]?.motivo, "relator_e_redator_do_acordao");
 });
