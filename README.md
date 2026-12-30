@@ -291,6 +291,19 @@ src/
 - Os portais que exigem captcha ou desafio anti-robô não são contornados. Para cobri-los, só com convênio ou API oficial.
 - No TJSP e no TJRJ, a pesquisa alcança só os processos do eproc; o acervo antigo do e-SAJ e do ejuris fica de fora.
 - No pacote do Mac, a base é atualizada sozinha uma vez por semana, em segundo plano (legislação, STF, STJ, TST e BNP).
+- Íntegras do STJ: índice compacto das decisões terminativas (monocráticas) e dos acórdãos publicados no DJe desde
+  2008 (Dados Abertos, ~7 milhões; tabela `decisoes_stj`), para conferir pelo número julgados antigos e monocráticos;
+  `obter_documento("STJ-INTEGRA-…")` baixa o arquivo diário e devolve o inteiro teor (relatório, voto, dispositivo),
+  com os nomes das partes anonimizados pelo STJ. O pacote traz parte do índice e o Mac completa o resto em segundo
+  plano (o servidor do STJ entrega devagar; do mais recente ao mais antigo).
+- Índice do STF: acórdãos do STF montados mês a mês pela API da pesquisa de jurisprudência (tabela `processos_stf`,
+  etapa `stf_indice`), usados quando o portal do STF recusa o acesso; a etapa para na primeira recusa e continua na
+  próxima atualização.
+- Não localizado: a resposta traz `numeros_proximos`, processos da mesma classe com um dígito diferente, faltando,
+  sobrando ou trocado (com relator e data), para identificar erro de número na citação de origem.
+- Ementas: o julgado citado vem com a ementa inteira; os demais, com o início marcado (`[…]`, `ementa_truncada`).
+- Legislação: artigos com letra depois do ordinal ("Art. 6º-A", "Art. 3º-B") passaram a ser indexados e citados;
+  antes eram descartados (ex.: arts. 3º-A a 3º-F do CPP).
 - Índice das Turmas do STJ: ~162 mil acórdãos das seis Turmas publicados desde maio de 2022 (classe, número, órgão,
   relator, datas, início da ementa), ~170 MB, baixado dos Dados Abertos em segundo plano na primeira execução do pacote
   e completado toda semana. Fica fora da pesquisa por tema e da busca semântica.

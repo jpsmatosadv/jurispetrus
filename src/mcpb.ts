@@ -176,6 +176,17 @@ function incorporarBaseNova(db: import("node:sqlite").DatabaseSync, inicial: str
         const lista = colunas.join(", ");
         // os gatilhos da tabela atualizam o índice textual de cada documento inserido
         const r = db.prepare(`INSERT INTO main.documentos (${lista}) SELECT ${lista} FROM ini.documentos WHERE id NOT IN (SELECT id FROM main.documentos)`).run();
+        // índices locais (STJ: Turmas e íntegras; STF): cria a tabela se faltar e copia as linhas, antes
+        // do registro de ingestões; sem isso o registro diria "já importado" sem os dados
+        for (const tabela of ["processos_stj", "decisoes_stj", "processos_stf"]) {
+          const def = db.prepare("SELECT sql FROM ini.sqlite_master WHERE type = 'table' AND name = ?").get(tabela) as { sql: string } | undefined;
+          if (!def) continue;
+          db.exec(def.sql.replace(/^CREATE TABLE\s+(?:IF NOT EXISTS\s+)?/i, "CREATE TABLE IF NOT EXISTS main."));
+          for (const idx of db.prepare("SELECT sql FROM ini.sqlite_master WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL").all(tabela) as { sql: string }[]) {
+            db.exec(idx.sql.replace(/^CREATE INDEX\s+(?:IF NOT EXISTS\s+)?/i, "CREATE INDEX IF NOT EXISTS main."));
+          }
+          db.exec(`INSERT OR IGNORE INTO main.${tabela} SELECT * FROM ini.${tabela}`);
+        }
         db.exec("INSERT OR IGNORE INTO main.ingestoes SELECT * FROM ini.ingestoes");
         db.prepare("INSERT INTO main.meta (chave, valor) VALUES ('versao_base_incorporada', ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor").run(nova);
         registrar(`Base ${nova}: ${r.changes} documentos novos incorporados em ${Math.round((Date.now() - inicio) / 1000)} s`);

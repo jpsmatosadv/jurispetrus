@@ -69,8 +69,12 @@ export async function ingerirIndiceIntegrasStj(
 ): Promise<number> {
   const log = opts.log ?? console.error;
   const pendentes: { chave: string; url: string; lote: string }[] = [];
-  for (const conjunto of opts.conjuntos ?? (["A", "B"] as Conjunto[])) {
-    for (const rec of (await recursos(conjunto, opts.fetchImpl)).filter((x) => /^metadados\d{8}/i.test(x.name))) {
+  // do mais recente ao mais antigo (2021 em diante primeiro): o que mais se cita entra antes
+  for (const conjunto of opts.conjuntos ?? (["B", "A"] as Conjunto[])) {
+    const metadados = (await recursos(conjunto, opts.fetchImpl))
+      .filter((x) => /^metadados\d{8}/i.test(x.name))
+      .sort((x, y) => y.name.localeCompare(x.name));
+    for (const rec of metadados) {
       // o id do recurso, não o nome: há nomes repetidos (dois "metadados20261218")
       const chave = `${conjunto}/${rec.id}`;
       if (!acervo.jaIngerido(FONTE, chave)) pendentes.push({ chave, url: rec.url, lote: `${conjunto}${rec.name.match(/\d{8}/)![0]}` });
