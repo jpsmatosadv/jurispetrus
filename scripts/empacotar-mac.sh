@@ -8,6 +8,7 @@ BASE="${1:-data/acervo.db}"
 PASTA="build/mcpb-mac"
 SAIDA="pacotes/jurispetrus-mac.mcpb"
 VERSAO="$(node -p "require('./package.json').version")"
+VERSAO_BASE="$VERSAO-$(date +%Y%m%d)"
 SQLITE_VEC="$(node -p "require('./package.json').dependencies['sqlite-vec'].replace(/^[^0-9]*/, '')")"
 
 [ -f "$BASE" ] || { echo "Base não encontrada: $BASE (rode npm run ingest antes)"; exit 1; }
@@ -61,9 +62,15 @@ node --no-warnings -e "
   db.exec(\"VACUUM INTO '$PASTA/data/acervo-inicial.db'\");
   db.close();
   const c = new DatabaseSync('$PASTA/data/acervo-inicial.db');
-  c.exec(\"DELETE FROM analises; INSERT INTO documentos_fts(documentos_fts) VALUES('delete-all'); INSERT INTO dispositivos_fts(dispositivos_fts) VALUES('delete-all'); INSERT OR REPLACE INTO meta (chave, valor) VALUES ('indice_textual_pendente', '1'); INSERT OR REPLACE INTO meta (chave, valor) VALUES ('versao_base', '$VERSAO-$(date +%Y%m%d)'); INSERT OR REPLACE INTO meta (chave, valor) VALUES ('versao_base_incorporada', '$VERSAO-$(date +%Y%m%d)'); PRAGMA journal_mode = DELETE; VACUUM;\");
+  c.exec(\"DELETE FROM analises; INSERT INTO documentos_fts(documentos_fts) VALUES('delete-all'); INSERT INTO dispositivos_fts(dispositivos_fts) VALUES('delete-all'); INSERT OR REPLACE INTO meta (chave, valor) VALUES ('indice_textual_pendente', '1'); INSERT OR REPLACE INTO meta (chave, valor) VALUES ('versao_base', '$VERSAO_BASE'); INSERT OR REPLACE INTO meta (chave, valor) VALUES ('versao_base_incorporada', '$VERSAO_BASE'); PRAGMA journal_mode = DELETE; VACUUM;\");
   c.close();
 "
+
+# o Claude Desktop recusa arquivos de mais de 512 MB na extensão: a base vai em partes de 400 MB
+echo "$VERSAO_BASE" > "$PASTA/data/versao-base.txt"
+( cd "$PASTA/data" && split -b 400m -d -a 2 acervo-inicial.db acervo-inicial.db.parte- && rm acervo-inicial.db )
+MAIOR="$(find "$PASTA" -type f -size +500M | head -1)"
+[ -z "$MAIOR" ] || { echo "Arquivo grande demais para o Claude Desktop (máx. 512 MB): $MAIOR"; exit 1; }
 
 echo "» validando e empacotando"
 mkdir -p pacotes

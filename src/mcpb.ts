@@ -9,7 +9,7 @@
  *  3. prepara a pasta de dados, copia a base inicial e inicia o servidor.
  */
 import { spawn, execFileSync } from "node:child_process";
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -201,6 +201,40 @@ function incorporarBaseNova(db: import("node:sqlite").DatabaseSync, inicial: str
   }
 }
 
+/**
+ * O Claude Desktop recusa arquivos de mais de 512 MB dentro da extensão: a base inicial vai no
+ * pacote em partes ("acervo-inicial.db.parte-00", "-01"…), juntadas aqui quando necessário.
+ */
+export function partesDaBaseInicial(pasta: string): string[] {
+  if (!existsSync(pasta)) return [];
+  return readdirSync(pasta).filter((n) => /^acervo-inicial\.db\.parte-\d+$/.test(n)).sort().map((n) => join(pasta, n));
+}
+
+/** Junta as partes em `destino` (via temporário e renomeação), lendo aos poucos para não ocupar memória. */
+export function juntarPartes(partes: string[], destino: string): void {
+  const temporario = `${destino}.${process.pid}.tmp`;
+  const saida = openSync(temporario, "w");
+  const bloco = Buffer.allocUnsafe(8 * 1024 * 1024);
+  try {
+    for (const parte of partes) {
+      const entrada = openSync(parte, "r");
+      try {
+        let lidos: number;
+        while ((lidos = readSync(entrada, bloco, 0, bloco.length, null)) > 0) writeSync(saida, bloco, 0, lidos);
+      } finally {
+        closeSync(entrada);
+      }
+    }
+  } catch (e) {
+    closeSync(saida);
+    rmSync(temporario, { force: true });
+    throw e;
+  }
+  closeSync(saida);
+  if (existsSync(destino)) rmSync(temporario, { force: true });
+  else renameSync(temporario, destino);
+}
+
 async function iniciar(): Promise<void> {
   const { DatabaseSync } = await import("node:sqlite");
   const pasta = process.env.JURIS_DIR_DADOS?.trim() && !process.env.JURIS_DIR_DADOS.startsWith("${")
@@ -208,16 +242,39 @@ async function iniciar(): Promise<void> {
     : join(homedir(), "Library", "Application Support", "JurisPetrus");
   mkdirSync(pasta, { recursive: true });
   const base = join(pasta, "acervo.db");
-  const inicial = join(aqui, "..", "data", "acervo-inicial.db");
-  if (!existsSync(base) && existsSync(inicial)) {
+  const dadosDoPacote = join(aqui, "..", "data");
+  let inicial = join(dadosDoPacote, "acervo-inicial.db");
+  const partes = partesDaBaseInicial(dadosDoPacote);
+  // arquivo montado a partir das partes, só para incorporar a base nova em quem já tem a base
+  let montada: string | undefined;
+  if (!existsSync(base) && (existsSync(inicial) || partes.length)) {
     // O Claude Desktop pode abrir várias cópias do servidor ao mesmo tempo: copia para um
     // arquivo temporário e renomeia (operação atômica), para nenhuma ver a base pela metade.
-    const temporario = `${base}.${process.pid}.tmp`;
-    copyFileSync(inicial, temporario);
-    if (existsSync(base)) rmSync(temporario, { force: true });
-    else {
-      renameSync(temporario, base);
-      registrar(`Base inicial copiada para ${base}`);
+    if (existsSync(inicial)) {
+      const temporario = `${base}.${process.pid}.tmp`;
+      copyFileSync(inicial, temporario);
+      if (existsSync(base)) rmSync(temporario, { force: true });
+      else renameSync(temporario, base);
+    } else juntarPartes(partes, base);
+    registrar(`Base inicial copiada para ${base}`);
+  } else if (existsSync(base) && !existsSync(inicial) && partes.length) {
+    const versaoDoPacote = existsSync(join(dadosDoPacote, "versao-base.txt"))
+      ? readFileSync(join(dadosDoPacote, "versao-base.txt"), "utf8").trim()
+      : undefined;
+    const db = new DatabaseSync(base);
+    db.exec("PRAGMA busy_timeout = 30000");
+    let incorporada: string | undefined;
+    try {
+      incorporada = (db.prepare("SELECT valor FROM meta WHERE chave = 'versao_base_incorporada'").get() as { valor: string } | undefined)?.valor;
+    } catch {
+      /* base sem a tabela meta: incorpora */
+    }
+    db.close();
+    if (!versaoDoPacote || versaoDoPacote !== incorporada) {
+      montada = join(pasta, "acervo-inicial.montada.db");
+      rmSync(montada, { force: true });
+      juntarPartes(partes, montada);
+      inicial = montada;
     }
   }
 
@@ -243,8 +300,12 @@ async function iniciar(): Promise<void> {
         throw e;
       }
     }
-    incorporarBaseNova(db, inicial);
-    db.close();
+    try {
+      incorporarBaseNova(db, inicial);
+    } finally {
+      db.close();
+      if (montada) rmSync(montada, { force: true });
+    }
   }
   process.env.JURIS_DB_PATH = base;
   process.env.JURIS_PERMITIR_ATUALIZACAO = "1";
