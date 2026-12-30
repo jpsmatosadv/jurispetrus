@@ -116,6 +116,20 @@ CREATE TABLE IF NOT EXISTS processos_stj (
   fonte_url TEXT
 );
 CREATE INDEX IF NOT EXISTS processos_stj_numero ON processos_stj(numero);
+-- Índice compacto das íntegras do STJ (decisões terminativas e acórdãos publicados no DJe desde 2008,
+-- Dados Abertos): conferência pelo número, inclusive monocráticas; o texto vem do ZIP diário sob demanda.
+CREATE TABLE IF NOT EXISTS decisoes_stj (
+  seq INTEGER PRIMARY KEY,
+  classe TEXT NOT NULL,
+  numero INTEGER NOT NULL,
+  recurso TEXT,
+  acordao INTEGER NOT NULL,
+  ministro TEXT,
+  data_publicacao INTEGER,
+  registro INTEGER,
+  lote TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS decisoes_stj_numero ON decisoes_stj(numero);
 CREATE TABLE IF NOT EXISTS ingestoes (
   fonte TEXT NOT NULL,
   recurso TEXT NOT NULL,
@@ -375,6 +389,25 @@ export class Acervo {
     this.db.exec("BEGIN");
     try {
       for (const l of linhas) stmt.run(l.id, l.classe, l.numero, l.orgao, l.relator, l.data_julgamento, l.data_publicacao, l.ementa, l.fonte_url);
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+
+  /** Grava no índice compacto das íntegras do STJ (ver tabela decisoes_stj). */
+  salvarDecisoesStj(
+    linhas: { seq: number; classe: string; numero: number; recurso: string | null; acordao: boolean; ministro: string | null; data_publicacao: number | null; registro: number | null; lote: string }[],
+  ): void {
+    if (!linhas.length) return;
+    const stmt = this.db.prepare(
+      `INSERT OR REPLACE INTO decisoes_stj (seq, classe, numero, recurso, acordao, ministro, data_publicacao, registro, lote)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    this.db.exec("BEGIN");
+    try {
+      for (const l of linhas) stmt.run(l.seq, l.classe, l.numero, l.recurso, l.acordao ? 1 : 0, l.ministro, l.data_publicacao, l.registro, l.lote);
       this.db.exec("COMMIT");
     } catch (e) {
       this.db.exec("ROLLBACK");

@@ -10,9 +10,10 @@ import { ingerirEnunciadosTst } from "./ingest/tst.js";
 import { ingerirBnp } from "./ingest/bnp.js";
 import { ingerirControleConcentradoStf } from "./ingest/stf-api.js";
 import { ingerirIndiceTurmasStj } from "./ingest/stj-indice.js";
+import { ingerirIndiceIntegrasStj } from "./ingest/stj-integras.js";
 import { vetorizarPendentes } from "./vetorizar.js";
 
-export const ETAPAS = ["legislacao", "stf", "stj", "tst", "bnp", "vetorizar", "stj_turmas_historico"] as const;
+export const ETAPAS = ["legislacao", "stf", "stj", "tst", "bnp", "vetorizar", "stj_turmas_historico", "stj_integras"] as const;
 export type Etapa = (typeof ETAPAS)[number];
 /** Etapas de "atualize o acervo" sem etapa indicada; o histórico das Turmas (horas de download) só quando pedido. */
 export const ETAPAS_PADRAO: Etapa[] = ["legislacao", "stf", "stj", "tst", "bnp", "vetorizar"];
@@ -55,6 +56,7 @@ export function iniciarAtualizacao(
         }
         if (etapa === "tst") await ingerirEnunciadosTst(acervo, log);
         if (etapa === "stj_turmas_historico") await ingerirIndiceTurmasStj(acervo, { log });
+        if (etapa === "stj_integras") await ingerirIndiceIntegrasStj(acervo, { log });
         if (etapa === "bnp") await ingerirBnp(acervo, { log });
         if (etapa === "vetorizar" && embedder) {
           acervo.prepararVetores(embedder.id, embedder.dimensoes);
@@ -89,14 +91,17 @@ export function agendarAtualizacaoAutomatica(
   const semanaVencida = !ultima || Date.now() - Date.parse(ultima) >= (opts.intervaloMs ?? SEMANA_MS);
   // o índice das Turmas do STJ (única fonte aberta para conferir REsp/AREsp/HC das Turmas, desde que a
   // consulta processual passou a exigir CAPTCHA) é baixado já na primeira execução
-  const semIndiceStj = !(acervo.db.prepare("SELECT 1 FROM processos_stj LIMIT 1").get());
+  const semIndiceStj =
+    !acervo.db.prepare("SELECT 1 FROM processos_stj LIMIT 1").get() || !acervo.db.prepare("SELECT 1 FROM decisoes_stj LIMIT 1").get();
   if (!semanaVencida && !semIndiceStj) return false;
   // depois de uma tentativa com falha, espera um dia (e não uma semana, nem a cada abertura)
   const tentativa = acervo.lerMeta("atualizacao_automatica_tentativa_em");
   if (tentativa && Date.now() - Date.parse(tentativa) < DIA_MS) return false;
   const liberar = opts.trava("atualizando");
   if (!liberar) return false;
-  const etapas: Etapa[] = semanaVencida ? ["legislacao", "stf", "stj", "tst", "bnp", "stj_turmas_historico"] : ["stj_turmas_historico"];
+  const etapas: Etapa[] = semanaVencida
+    ? ["legislacao", "stf", "stj", "tst", "bnp", "stj_turmas_historico", "stj_integras"]
+    : ["stj_turmas_historico", "stj_integras"];
   acervo.gravarMeta("atualizacao_automatica_tentativa_em", new Date().toISOString());
   iniciarAtualizacao(acervo, etapas, null, () => {
     // a semana só fica em dia se todas as etapas deram certo

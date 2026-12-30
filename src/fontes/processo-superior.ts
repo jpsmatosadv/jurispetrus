@@ -6,6 +6,10 @@ export type Especie = "merito" | "principal" | "cautelar" | "referendo" | "embar
 export interface JulgadoLocalizado {
   /** Como o julgado se identifica na fonte, ex.: "ADI 5022 AgR", "AgInt nos EDcl no AREsp 1834945". */
   forma: string;
+  /** Id para obter_documento, quando o julgado está no acervo local (espelho, índice ou íntegra). */
+  id?: string;
+  /** Id da íntegra (inteiro teor: relatório, voto, decisão), lida sob demanda com obter_documento. */
+  id_inteiro_teor?: string;
   tipo: "acordao" | "decisao_monocratica" | "decisao_colegiada";
   especie: Especie;
   orgao: string | null;

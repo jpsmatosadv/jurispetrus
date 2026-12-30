@@ -8,6 +8,7 @@ import { classeNoTribunal, interpretarProcesso, type ProcessoCitado } from "./cl
 import type { Documento } from "./db.js";
 import { especiePorIncidentes } from "./fontes/processo-superior.js";
 import { AcessoRecusado } from "./fontes/stj-processo.js";
+import { decisoesDoProcesso } from "./ingest/stj-integras.js";
 import type { JulgadoLocalizado, ProcessoLocalizado } from "./fontes/processo-superior.js";
 import { consultarProcessoStf } from "./fontes/stf-processo.js";
 import { consultarProcessoStj } from "./fontes/stj-processo.js";
@@ -56,6 +57,63 @@ export interface ResultadoLocalizacao {
   conferido_em?: "fonte_oficial_ao_vivo" | "acervo_local";
   /** Sem acesso ao portal e sem o julgado no acervo: outros julgados que citam este número (indício, não confirmação). */
   citado_em?: { id: string; identificacao: string; data_julgamento: string | null; trecho: string }[];
+  /** Não localizado: processos da mesma classe com um dígito diferente, faltando, sobrando ou trocado (possível erro de número). */
+  numeros_proximos?: NumeroProximo[];
+}
+
+export interface NumeroProximo {
+  forma: string;
+  diferenca: string;
+  relator: string | null;
+  orgao: string | null;
+  data: string | null;
+  id: string | null;
+}
+
+/** Números a um "erro de digitação" de distância: um dígito trocado, a mais, a menos ou dois vizinhos invertidos. */
+export function variantesDeNumero(numero: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const add = (v: string, como: string) => {
+    if (v && v !== numero && !v.startsWith("0") && !out.has(v)) out.set(v, como);
+  };
+  for (let i = 0; i < numero.length; i++) {
+    for (const d of "0123456789") if (d !== numero[i]) add(numero.slice(0, i) + d + numero.slice(i + 1), `${i + 1}º dígito ${numero[i]}→${d}`);
+    add(numero.slice(0, i) + numero.slice(i + 1), `sem o ${i + 1}º dígito`);
+    if (i < numero.length - 1 && numero[i] !== numero[i + 1]) add(numero.slice(0, i) + numero[i + 1] + numero[i] + numero.slice(i + 2), `${i + 1}º e ${i + 2}º dígitos trocados`);
+  }
+  for (let i = 0; i <= numero.length; i++) for (const d of "0123456789") add(numero.slice(0, i) + d + numero.slice(i), `dígito ${d} a mais na ${i + 1}ª posição`);
+  return out;
+}
+
+/** Processos da mesma classe com número próximo, no acervo e nos índices locais. */
+export function numerosProximos(acervo: Acervo, tribunal: "STF" | "STJ", c: ProcessoCitado, limite = 8): NumeroProximo[] {
+  const classe = classeNoTribunal(c.classe, tribunal);
+  const variantes = variantesDeNumero(c.numero);
+  const nums = [...variantes.keys()];
+  if (!nums.length) return [];
+  const marcas = nums.map(() => "?").join(",");
+  const achados = new Map<string, NumeroProximo>();
+  const incluir = (cl: string | null, numero: string, p: Omit<NumeroProximo, "forma" | "diferenca">) => {
+    const base = interpretarProcesso(`${cl ?? ""} ${numero}`);
+    if (!base || classeNoTribunal(base.classe, tribunal) !== classe || !variantes.has(base.numero)) return;
+    const forma = `${cl} ${numero}`.replace(/\s+/g, " ");
+    if (!achados.has(base.numero)) achados.set(base.numero, { forma, diferenca: variantes.get(base.numero)!, ...p });
+  };
+  for (const d of acervo.db.prepare(`SELECT id, classe, numero, relator, orgao, data_julgamento FROM documentos WHERE tribunal = ? AND numero IN (${marcas})`).all(tribunal, ...nums) as any[]) {
+    incluir(d.classe, d.numero, { relator: d.relator, orgao: d.orgao, data: d.data_julgamento, id: d.id });
+  }
+  if (tribunal === "STJ") {
+    for (const d of acervo.db.prepare(`SELECT id, classe, numero, relator, orgao, data_julgamento FROM processos_stj WHERE numero IN (${marcas})`).all(...nums) as any[]) {
+      incluir(d.classe, d.numero, { relator: d.relator, orgao: d.orgao, data: d.data_julgamento, id: d.id });
+    }
+    for (const d of acervo.db.prepare(`SELECT seq, classe, numero, ministro, data_publicacao, acordao FROM decisoes_stj WHERE numero IN (${marcas})`).all(...nums.map(Number)) as any[]) {
+      incluir(d.classe, String(d.numero), {
+        relator: d.ministro, orgao: d.acordao ? null : "Monocrática",
+        data: d.data_publicacao ? String(d.data_publicacao).replace(/(\d{4})(\d{2})(\d{2})/, "$1-$2-$3") : null, id: `STJ-INTEGRA-${d.seq}`,
+      });
+    }
+  }
+  return [...achados.values()].slice(0, limite);
 }
 
 const CACHE_MS = 24 * 60 * 60 * 1000;
@@ -238,12 +296,14 @@ export function processoNoAcervo(acervo: Acervo, tribunal: "STF" | "STJ", c: Pro
     const p = interpretarProcesso(`${d.classe ?? ""} ${d.numero}`);
     return p && classeNoTribunal(p.classe, tribunal) === classe && p.numero === c.numero;
   });
-  if (!docs.length) return null;
+  const integras = tribunal === "STJ" ? decisoesDoProcesso(acervo, classe, c.numero) : [];
+  if (!docs.length && !integras.length) return null;
   const julgados: JulgadoLocalizado[] = docs.map((d) => {
     const forma = `${d.classe} ${d.numero}`.replace(/\s+/g, " ");
     const recursos = interpretarProcesso(forma)?.recursos ?? [];
     return {
       forma,
+      id: d.id,
       tipo: d.tipo === "decisao_monocratica" ? "decisao_monocratica" : "acordao",
       especie: especiePorIncidentes(tribunal === "STJ" ? [...recursos].reverse() : recursos),
       orgao: d.orgao,
@@ -252,12 +312,42 @@ export function processoNoAcervo(acervo: Acervo, tribunal: "STF" | "STJ", c: Pro
       data_julgamento: d.data_julgamento,
       sessao_virtual: null,
       data_publicacao: d.data_publicacao,
-      ementa: d.ementa ? d.ementa.slice(0, 4000) : null,
+      ementa: d.ementa ?? null,
       resumo: d.tese ?? null,
       inteiro_teor_url: d.fonte_url,
       fonte: tribunal === "STJ" ? "acervo local — espelhos de acórdãos do STJ (Dados Abertos)" : "acervo local — acórdãos do STF",
     };
   });
+  // Íntegras do STJ (DJe desde 2008): acrescentam as monocráticas e os julgados que não estão nos espelhos;
+  // quando o acórdão já está no espelho (mesma forma e mesma publicação), só ligam o inteiro teor a ele.
+  for (const r of integras) {
+    const forma = (r.recurso ? `${r.recurso} no ${r.classe} ${r.numero}` : `${r.classe} ${r.numero}`).replace(/\s+/g, " ");
+    const recursos = interpretarProcesso(forma)?.recursos ?? [];
+    const publicacao = r.data_publicacao ? String(r.data_publicacao).replace(/(\d{4})(\d{2})(\d{2})/, "$1-$2-$3") : null;
+    const chave = (f: string) => JSON.stringify(interpretarProcesso(f)?.recursos ?? []);
+    const espelho = julgados.find((j) => j.tipo === "acordao" && r.acordao && chave(j.forma) === chave(forma) && j.data_publicacao === publicacao);
+    if (espelho) {
+      espelho.id_inteiro_teor ??= `STJ-INTEGRA-${r.seq}`;
+      continue;
+    }
+    julgados.push({
+      forma,
+      id: `STJ-INTEGRA-${r.seq}`,
+      id_inteiro_teor: `STJ-INTEGRA-${r.seq}`,
+      tipo: r.acordao ? "acordao" : "decisao_monocratica",
+      especie: !r.acordao && !recursos.length ? "principal" : especiePorIncidentes([...recursos].reverse()),
+      orgao: r.acordao ? null : "Monocrática",
+      relator: r.ministro,
+      redator_acordao: null,
+      data_julgamento: null,
+      sessao_virtual: null,
+      data_publicacao: publicacao,
+      ementa: null,
+      resumo: null,
+      inteiro_teor_url: null,
+      fonte: "acervo local — íntegras do STJ (Dados Abertos, DJe desde 2008); texto com obter_documento",
+    });
+  }
   const principal = julgados.find((j) => !interpretarProcesso(j.forma)?.recursos.length) ?? julgados[0];
   return {
     tribunal, encontrado: true, pesquisado: `${classe} ${c.numero}`, classe: null, numero_unico: null, registro: null,
@@ -327,13 +417,16 @@ export async function localizarJulgado(
   if (!achados.length) {
     const falhou = semPortal.length > 0;
     const citado = falhou && acervo ? citadoNoAcervo(acervo, c) : [];
+    const proximos = acervo ? tribunais.flatMap((t) => numerosProximos(acervo, t, c)) : [];
     return {
       status: falhou ? "INDISPONIVEL" : "NAO_ENCONTRADO",
       citacao: c, julgado_citado: null, divergencias: [], processos: [], fontes_consultadas: fontes,
       citado_em: citado.length ? citado : undefined,
+      numeros_proximos: proximos.length ? proximos : undefined,
       observacao: falhou
         ? "O portal oficial não respondeu ou recusou o acesso, e o julgado não está no acervo local: não afirme que o processo não existe." +
-          (citado.length ? " Há outros julgados que o citam (citado_em): indício de existência, não confirmação dos dados." : "")
+          (citado.length ? " Há outros julgados que o citam (citado_em): indício de existência, não confirmação dos dados." : "") +
+          (proximos.length ? " Há processos da mesma classe com número quase igual (numeros_proximos): confira se a citação tem erro de digitação, comparando relator e data." : "")
         : `Não há ${c.classe} ${c.numero} em ${tribunais.join(" nem no ")}, segundo a consulta processual oficial (que cobre todo o acervo do tribunal, não só os julgados indexados).`,
     };
   }

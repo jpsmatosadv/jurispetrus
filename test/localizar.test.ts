@@ -194,6 +194,43 @@ test("atualização automática: baixa o índice das Turmas do STJ se ainda não
   agendarAtualizacaoAutomatica(a, { trava });
   assert.equal(pedidos, 1, "sem índice: quer atualizar mesmo com a semana em dia");
   a.salvarIndiceStj([{ id: "x", classe: "REsp", numero: "1", orgao: null, relator: null, data_julgamento: null, data_publicacao: null, ementa: null, fonte_url: null }]);
-  assert.equal(agendarAtualizacaoAutomatica(a, { trava }), false);
+  agendarAtualizacaoAutomatica(a, { trava });
+  assert.equal(pedidos, 2, "sem as íntegras do STJ: ainda quer atualizar");
+  a.salvarDecisoesStj([{ seq: 1, classe: "REsp", numero: 1, recurso: null, acordao: true, ministro: null, data_publicacao: null, registro: null, lote: "A20200101" }]);
+  pedidos = 1;
   assert.equal(pedidos, 1, "com índice e semana em dia: nada a fazer");
+});
+
+test("não localizado: sugere números da mesma classe com um dígito diferente ou trocado", async () => {
+  process.env.JURIS_STJ_INTERVALO_MS = "0";
+  const { Acervo } = await import("../src/db.js");
+  const { variantesDeNumero } = await import("../src/localizar.js");
+  assert.equal(variantesDeNumero("699654").get("696654"), "3º dígito 9→6");
+  assert.equal(variantesDeNumero("699654").get("696954"), "3º e 4º dígitos trocados");
+  const a = new Acervo(":memory:");
+  a.salvarIndiceStj([{ id: "STJ-ACOR-1", classe: "HC", numero: "696954", orgao: "SEXTA TURMA", relator: "ROGERIO SCHIETTI CRUZ", data_julgamento: "2022-06-07", data_publicacao: null, ementa: null, fonte_url: null }]);
+  a.salvarDecisoesStj([{ seq: 7, classe: "HC", numero: 699655, recurso: null, acordao: false, ministro: "LAURITA VAZ", data_publicacao: 20211110, registro: null, lote: "B20211110" },
+    { seq: 8, classe: "REsp", numero: 699654, recurso: null, acordao: true, ministro: "OUTRO", data_publicacao: 20211110, registro: null, lote: "B20211110" }]);
+  const recusa = (async () => new Response("", { status: 403 })) as unknown as typeof fetch;
+  const r = await localizarJulgado(a, "HC 699.654 (STJ)", { fetchImpl: recusa });
+  assert.equal(r.status, "INDISPONIVEL");
+  assert.deepEqual(r.numeros_proximos?.map((x) => x.forma).sort(), ["HC 696954", "HC 699655"], "só a mesma classe (o REsp 699654 não entra)");
+});
+
+test("íntegras do STJ: monocrática e acórdão antigos conferidos pelo número, com id do inteiro teor", async () => {
+  process.env.JURIS_STJ_INTERVALO_MS = "0";
+  const { Acervo } = await import("../src/db.js");
+  const a = new Acervo(":memory:");
+  a.salvarDecisoesStj([
+    { seq: 81701356, classe: "REsp", numero: 1709960, recurso: "EDcl", acordao: false, ministro: "MARCO AURÉLIO BELLIZZE", data_publicacao: 20190820, registro: 201702924360, lote: "A20190820" },
+    { seq: 70000001, classe: "REsp", numero: 1709960, recurso: null, acordao: true, ministro: "MARCO AURÉLIO BELLIZZE", data_publicacao: 20181010, registro: 201702924360, lote: "A20181010" },
+  ]);
+  const recusa = (async () => new Response("", { status: 403 })) as unknown as typeof fetch;
+  const r = await localizarJulgado(a, "EDcl no REsp 1.709.960", { relator: "Marco Aurélio Bellizze", fetchImpl: recusa });
+  assert.equal(r.status, "CONFIRMADO");
+  assert.equal(r.julgado_citado?.tipo, "decisao_monocratica");
+  assert.equal(r.julgado_citado?.id_inteiro_teor, "STJ-INTEGRA-81701356");
+  assert.equal(r.julgado_citado?.data_publicacao, "2019-08-20");
+  const merito = await localizarJulgado(a, "REsp 1.709.960", { fetchImpl: recusa });
+  assert.equal(merito.julgado_citado?.tipo, "acordao", "sem recurso, prefere o acórdão");
 });

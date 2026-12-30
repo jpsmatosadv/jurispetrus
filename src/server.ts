@@ -7,6 +7,7 @@ import { verificarCitacao, interpretarCitacao } from "./citation.js";
 import { consultarProcesso, cnjValido, formatarCnj, type ProcessoDataJud } from "./sources/datajud.js";
 import { candidatosCnj, corrigirDv, numeroIncompleto } from "./cnj.js";
 import { interpretarProcesso } from "./classes.js";
+import { textoIntegraStj } from "./ingest/stj-integras.js";
 import { localizarJulgado, type ResultadoLocalizacao } from "./localizar.js";
 import type { JulgadoLocalizado } from "./fontes/processo-superior.js";
 import { pesquisarSigen } from "./legislacao/fontes.js";
@@ -112,7 +113,11 @@ const COBERTURA_MINIMA_VETORES = 0.95;
 /** Julgados do processo agrupados por espécie (mérito, cautelar, referendo, embargos, agravo...). */
 function agruparPorEspecie(julgados: JulgadoLocalizado[]): Record<string, JulgadoLocalizado[]> {
   const out: Record<string, JulgadoLocalizado[]> = {};
-  for (const j of julgados) (out[j.especie] ??= []).push({ ...j, ementa: j.ementa ? j.ementa.slice(0, 1200) : null });
+  // os demais julgados vêm com o início da ementa, marcado; a íntegra sai com obter_documento(id)
+  for (const j of julgados) {
+    const longa = (j.ementa?.length ?? 0) > 1500;
+    (out[j.especie] ??= []).push({ ...j, ementa: longa ? `${j.ementa!.slice(0, 1500)} […]` : j.ementa, ...(longa ? { ementa_truncada: true } : {}) });
+  }
   return out;
 }
 
@@ -368,15 +373,42 @@ export function criarServidor(acervo: Acervo, opts: OpcoesServidor = {}): McpSer
       title: "Obter documento",
       description:
         "Retorna o conteúdo completo de um documento (ementa, tese, decisão, referências legislativas) pelo id retornado na pesquisa. " +
+        "Para ids 'STJ-INTEGRA-…' (campo id_inteiro_teor da conferência), devolve o inteiro teor da decisão ou do acórdão do STJ " +
+        "(relatório, voto e dispositivo), baixado do arquivo diário dos Dados Abertos (a primeira leitura pode levar até 1 min). " +
         "Textos longos vêm paginados: use 'inicio' para continuar a leitura.",
       inputSchema: {
         id: z.string().describe("Identificador retornado por pesquisar_jurisprudencia"),
         inicio: z.number().int().min(0).optional().describe("Posição (em caracteres) para continuar a leitura do texto"),
         tamanho: z.number().int().min(1000).max(40000).optional().describe("Máximo de caracteres do texto (padrão 12000)"),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, openWorldHint: true },
     },
-    protegido("obter_documento", ({ id, inicio = 0, tamanho = 12000 }) => {
+    protegido("obter_documento", async ({ id, inicio = 0, tamanho = 12000 }) => {
+      // Íntegra do STJ (relatório, voto, decisão): texto lido sob demanda do arquivo diário do DJe
+      const integra = id.match(/^STJ-INTEGRA-(\d+)$/);
+      if (integra) {
+        const r = acervo.db.prepare("SELECT * FROM decisoes_stj WHERE seq = ?").get(Number(integra[1])) as any;
+        if (!r) return erro(`Íntegra '${id}' não está no índice das íntegras do STJ.`);
+        let guardado = acervo.lerAnalise<{ texto: string; fonte_url: string }>(id, "integra");
+        if (!guardado) {
+          const t = await textoIntegraStj(r.seq, r.lote, opts.fetchImpl);
+          acervo.gravarAnalise(id, "integra", "stj-dados-abertos", t);
+          guardado = { modelo: "", conteudo: t, criado_em: new Date().toISOString() };
+        }
+        const texto = guardado.conteudo.texto;
+        const fim = Math.min(texto.length, inicio + tamanho);
+        return ok({
+          id,
+          identificacao: `${r.recurso ? `${r.recurso} no ` : ""}${r.classe} ${r.numero}/STJ`,
+          tipo: r.acordao ? "acórdão" : "decisão monocrática terminativa",
+          relator: r.ministro,
+          data_publicacao: String(r.data_publicacao ?? "").replace(/(\d{4})(\d{2})(\d{2})/, "$1-$2-$3") || null,
+          texto: texto.slice(inicio, fim),
+          texto_paginacao: { inicio, fim, total: texto.length, proximo_inicio: fim < texto.length ? fim : null },
+          fonte: "STJ — Dados Abertos, íntegras de decisões terminativas e acórdãos (DJe); nomes de partes anonimizados pelo STJ",
+          fonte_url: guardado.conteudo.fonte_url,
+        });
+      }
       const d = acervo.obter(id);
       if (!d) return erro(`Documento '${id}' não encontrado no acervo.`);
       const texto = d.inteiro_teor ?? "";
@@ -399,6 +431,7 @@ export function criarServidor(acervo: Acervo, opts: OpcoesServidor = {}): McpSer
         texto: texto.slice(inicio, fim),
         texto_paginacao: { inicio, fim, total: texto.length, proximo_inicio: fim < texto.length ? fim : null },
         fonte_url: d.fonte_url,
+        id_inteiro_teor: integraDoEspelho(d),
       });
     }),
   );
@@ -585,6 +618,17 @@ export function criarServidor(acervo: Acervo, opts: OpcoesServidor = {}): McpSer
     }),
   );
 
+  /** Íntegra (inteiro teor) de um espelho de acórdão do STJ: mesmo registro, acórdão, publicação mais próxima. */
+  const integraDoEspelho = (d: { tribunal: string; registro: string | null; data_publicacao: string | null }) => {
+    const registro = Number(String(d.registro ?? "").replace(/\D/g, ""));
+    if (d.tribunal !== "STJ" || !registro) return undefined;
+    const pub = Number(String(d.data_publicacao ?? "").replace(/\D/g, "")) || 0;
+    const r = acervo.db
+      .prepare("SELECT seq FROM decisoes_stj WHERE registro = ? AND acordao = 1 ORDER BY abs(coalesce(data_publicacao, 0) - ?) LIMIT 1")
+      .get(registro, pub) as { seq: number } | undefined;
+    return r ? `STJ-INTEGRA-${r.seq}` : undefined;
+  };
+
   /** Resposta enxuta da localização ao vivo (julgados do processo agrupados por espécie). */
   const resumoLocalizacao = (r: ResultadoLocalizacao) => ({
     status: r.status,
@@ -593,6 +637,7 @@ export function criarServidor(acervo: Acervo, opts: OpcoesServidor = {}): McpSer
     conferido_em: r.conferido_em,
     observacao: r.observacao,
     citado_em: r.citado_em,
+    numeros_proximos: r.numeros_proximos,
     julgado_citado: r.julgado_citado,
     divergencias: r.divergencias.length ? r.divergencias : undefined,
     processos: r.processos.map((p) => ({
@@ -1091,7 +1136,7 @@ export function criarServidor(acervo: Acervo, opts: OpcoesServidor = {}): McpSer
             relator: x.relator,
             data_julgamento: x.data_julgamento,
             situacao: x.situacao,
-            tese_ou_trecho: (x.tese ?? x.trecho).slice(0, 500),
+            tese_ou_trecho: (x.tese ?? x.trecho).length > 700 ? `${(x.tese ?? x.trecho).slice(0, 700)} […] (íntegra: obter_documento)` : (x.tese ?? x.trecho),
             fonte_url: x.fonte_url,
           });
           const idsQualificados = new Set(qualificados.r.resultados.map((x) => x.id));
@@ -1148,6 +1193,13 @@ export function criarServidor(acervo: Acervo, opts: OpcoesServidor = {}): McpSer
           "TJRS — numeração anterior ao CNJ": "a conversão para o número CNJ depende da consulta do próprio TJRS",
         },
         cobertura_acervo: acervo.coberturaAcervo(["STF", "STJ"]),
+        integras_stj: (() => {
+          const r = acervo.db.prepare("SELECT COUNT(*) n, MIN(data_publicacao) de, MAX(data_publicacao) ate FROM decisoes_stj").get() as { n: number; de: number | null; ate: number | null };
+          const f = (x: number | null) => (x ? String(x).replace(/(\d{4})(\d{2})(\d{2})/, "$1-$2-$3") : null);
+          return r.n
+            ? { decisoes_e_acordaos: r.n, publicados_de: f(r.de), publicados_ate: f(r.ate) }
+            : "não baixado (etapa stj_integras de atualizar_acervo; o pacote do Mac baixa sozinho em segundo plano)";
+        })(),
         indice_turmas_stj: (() => {
           const r = acervo.db.prepare("SELECT COUNT(*) n, MIN(data_julgamento) de, MAX(data_julgamento) ate FROM processos_stj").get() as { n: number; de: string | null; ate: string | null };
           return r.n
@@ -1169,6 +1221,9 @@ export function criarServidor(acervo: Acervo, opts: OpcoesServidor = {}): McpSer
           "STJ (temas e acórdãos dos últimos meses), enunciados do TST, Banco Nacional de Precedentes do CNJ e vetores da busca " +
           "semântica. Use quando o usuário pedir para atualizar a base. A etapa 'stj_turmas_historico' (só quando pedida) baixa " +
           "dos Dados Abertos do STJ o índice dos acórdãos das Turmas desde 2022, para conferir citações de REsp, AREsp, HC etc. " +
+          "A etapa 'stj_integras' baixa o índice das íntegras do STJ (decisões monocráticas terminativas e acórdãos publicados " +
+          "no DJe desde 2008, cerca de 7 milhões; ~3,4 GB de download, ~400 MB em disco), que permite conferir pelo número " +
+          "julgados antigos e monocráticos e ler o inteiro teor. " +
           "pelo número quando o portal do STJ recusa o acesso; leva algumas horas e ocupa algumas centenas de MB. " +
           "A resposta volta na hora; o andamento aparece em listar_fontes.",
         inputSchema: {

@@ -6,7 +6,8 @@
 import type { Acervo } from "../db.js";
 import { baixar, mapearEspelho, PACOTES_ESPELHOS, recursos } from "./stj.js";
 
-const FONTE = "stj-indice-turmas";
+// v2: a primeira versão guardava só 700 caracteres da ementa; a troca do nome refaz o índice uma vez
+const FONTE = "stj-indice-turmas-v2";
 
 export async function ingerirIndiceTurmasStj(
   acervo: Acervo,
@@ -41,8 +42,8 @@ export async function ingerirIndiceTurmasStj(
             relator: d.relator,
             data_julgamento: d.data_julgamento,
             data_publicacao: d.data_publicacao,
-            // o início da ementa basta para reconhecer o assunto; o texto completo fica no portal
-            ementa: d.ementa ? d.ementa.replace(/\s+/g, " ").slice(0, 700) : null,
+            // ementa completa: a conferência e a peça precisam do texto inteiro, não de um trecho
+            ementa: d.ementa ? d.ementa.replace(/\s+/g, " ").slice(0, 20_000) : null,
             fonte_url: d.fonte_url,
           }));
         if (dados.length && !linhas.length) throw new Error(`${dados.length} registros, nenhum reconhecido (o formato mudou?)`);
