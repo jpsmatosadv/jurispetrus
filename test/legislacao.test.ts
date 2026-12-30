@@ -136,3 +136,17 @@ test("publicação original da Câmara (formato antigo com <BR> e <CENTER>) vira
   assert.deepEqual(ds.map((d) => d.artigo), ["1", "2", "3"]);
   assert.match(ds[1].caminho ?? "", /CAPÍTULO I - DISPOSIÇÕES GERAIS > Seção I - Do Objeto/);
 });
+
+test("artigos com letra depois do ordinal (6º-A, 3º-B) são lidos e citados sem virar o artigo sem letra", async () => {
+  const { lerNormaAtualizadaCamara } = await import("../src/legislacao/fontes.js");
+  const { interpretarCitacaoLegal, normalizarArtigo } = await import("../src/legislacao/indice.js");
+  const html = `<p>Art. 6º Os rendimentos do exterior.</p><p>Art. 6º-A. A partir de 2026, dividendos acima de R$ 50 mil.</p>
+<p>Art. 6.º-B. Outro.</p><p>Art. 7º Sétimo.</p><p>Art. 54-A. Superendividamento.</p><p>Art. 1.022. Embargos.</p>`;
+  const ds = lerNormaAtualizadaCamara(html, "x");
+  assert.deepEqual(ds.map((d) => d.artigo), ["6", "6-A", "6-B", "7", "54-A", "1022"]);
+  assert.match(ds[0].texto, /exterior/, "o art. 6º não é sobrescrito pelo 6º-A");
+  for (const [cit, art] of [["art. 6º-A da Lei 9.250/1995", "6-A"], ["art. 6.º-A da Lei 9.250/1995", "6-A"], ["art. 6o-A da Lei 9.250/95", "6-A"], ["art. 3º-B do CPP", "3-B"], ["art. 54-A do CDC", "54-A"], ["art. 1.022 do CPC", "1022"], ["art. 14 - CDC", "14"], ["art. 5º, X, da CF", "5"]] as const) {
+    assert.equal(interpretarCitacaoLegal(cit)?.artigo, art, cit);
+  }
+  assert.equal(normalizarArtigo("6.º-A"), "6-A");
+});

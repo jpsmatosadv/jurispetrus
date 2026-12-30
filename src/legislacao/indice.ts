@@ -67,7 +67,9 @@ export function normalizarArtigo(a: string): string {
   return a
     .trim()
     .replace(/\.+$/, "")
-    .replace(/[º°o]\b/gi, "")
+    // ordinal em qualquer posição: "6º", "6.º", "6o", inclusive antes da letra ("6º-A" → "6-A")
+    .replace(/(\d)\s*\.?\s*[º°]/g, "$1")
+    .replace(/(\d)\s*o(?![A-Za-z])/gi, "$1")
     .replace(/(\d)\.(\d)/g, "$1$2")
     .replace(/\s*-\s*/g, "-")
     .trim()
@@ -137,7 +139,9 @@ export interface CitacaoLegal {
  * "art. 927, parágrafo único, do Código Civil".
  */
 export function interpretarCitacaoLegal(texto: string): CitacaoLegal | null {
-  const art = texto.match(/\bart(?:igo)?s?\.?\s*(\d[\d.]*(?:\s*-\s*[A-Z])?)\s*[º°o]?/i);
+  // "art. 6º-A", "art. 6.º-A", "art. 6o-A" e "art. 54-A" (letra depois ou antes do ordinal);
+  // a letra precisa estar sozinha, para "art. 14 - CDC" não virar "14-C"
+  const art = texto.match(/\bart(?:igo)?s?\.?\s*(\d+(?:\.\d+)*\.?\s*[º°o]?\s*(?:-\s*[A-Z](?![A-Za-zÀ-ú]))?)\s*[º°o]?/i);
   if (!art) return null;
   const artigo = normalizarArtigo(art[1]);
   // a norma pode vir antes ("CDC, art. 14") ou depois ("art. 14 do CDC")

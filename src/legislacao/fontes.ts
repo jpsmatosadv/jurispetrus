@@ -14,7 +14,8 @@ export type DispositivoNovo = Omit<Dispositivo, "norma" | "norma_nome" | "atuali
 const NIVEIS = ["PARTE", "LIVRO", "TÍTULO", "CAPÍTULO", "SEÇÃO", "SUBSEÇÃO"];
 // "CAPÍTULO IV", "Seção II", "TÍTULO ÚNICO", "PARTE GERAL", "LIVRO COMPLEMENTAR"
 const CABECALHO = /^(PARTE|LIVRO|T[ÍI]TULO|CAP[ÍI]TULO|SE[ÇC][ÃA]O|SUBSE[ÇC][ÃA]O)\s+([IVXLC]+(?:-[A-Z])?|[ÚU]NIC[OA]|GERAL|ESPECIAL|COMPLEMENTAR)\b/i;
-const INICIO_ARTIGO = /^Arts?\.\s*(\d[\d.]*(?:\s*-\s*[A-Z]{1,2})?)\s*[º°o]?\s*(?:(?:a|e)\s*(\d[\d.]*)\s*[º°o]?)?\s*[.\-–]?/;
+// O sufixo de letra pode vir antes ou depois do ordinal: "Art. 54-A", "Art. 6º-A", "Art. 6.º-A".
+const INICIO_ARTIGO = /^Arts?\.\s*(\d+(?:\.\d+)*\.?\s*[º°o]?\s*(?:-\s*[A-Z]{1,2}(?![A-Za-zÀ-ú]))?)\s*[º°o]?\s*(?:(?:a|e)\s*(\d[\d.]*)\s*[º°o]?)?\s*[.\-–]?/;
 const REVOGADO = /^\(?\s*(revogad[oa]s?|vetad[oa]s?|suprimid[oa]s?)\b/i;
 
 /** Separa as anotações editoriais da Câmara ("(Artigo com redação dada pela Lei ...)") do texto normativo. */
